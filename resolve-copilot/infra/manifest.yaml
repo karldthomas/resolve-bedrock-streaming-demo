@@ -1,0 +1,48 @@
+version: 1
+name: resolve-copilot
+stack_name_pattern: "{name}-{id}"
+
+stacks:
+  - id: identity
+    template: stacks/identity.yaml
+    config: config/identity.yaml
+    depends_on: []
+
+  - id: data
+    template: stacks/data.yaml
+    config: config/data.yaml
+    depends_on: []
+
+  - id: prompt
+    template: stacks/prompt.yaml
+    config: config/prompt.yaml
+    depends_on: []
+
+  - id: service
+    template: stacks/service.yaml
+    config: config/service.yaml
+    depends_on: [identity, data, prompt]
+
+  - id: web
+    template: stacks/web.yaml
+    config: config/web.yaml
+    depends_on: [identity, service]
+
+steps:
+  - id: seed-fixtures
+    handler: seed_fixtures
+    after: [data]
+    before: [service]
+
+  - id: build-frontend
+    handler: build_frontend
+    after: [service]
+    before: [web]
+
+  - id: publish-frontend
+    handler: publish_frontend
+    after: [web]
+
+  - id: smoke-test
+    handler: smoke_test
+    after: [web]

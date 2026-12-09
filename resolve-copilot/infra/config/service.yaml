@@ -1,0 +1,33 @@
+version: 1
+parameters:
+  CognitoUserPoolArn:
+    Default: ${CF_OUT_UserPoolArn}
+  CasesTableName:
+    Default: ${CF_OUT_CasesTableName}
+  PolicyBucketName:
+    Default: ${CF_OUT_PolicyBucketName}
+  PromptArn:
+    Default: ${CF_OUT_PromptArn}
+  AppConfigApplicationId:
+    Default: ${CF_OUT_AppConfigApplicationId}
+  AppConfigEnvironmentId:
+    Default: ${CF_OUT_AppConfigEnvironmentId}
+  AppConfigProfileId:
+    Default: ${CF_OUT_AppConfigProfileId}
+  BedrockResourceArns:
+    Environment: BEDROCK_RESOURCE_ARNS
+    Required: true
+  AllowedOrigin:
+    Environment: ALLOWED_ORIGIN
+    Required: true
+  ApiStageName:
+    Default: v1
+  EnableFailureInjection:
+    Environment: ENABLE_FAILURE_INJECTION
+    Default: false
+  FailureAfterChunks:
+    Environment: FAILURE_AFTER_CHUNKS
+    Default: 0
+  FailureStatus:
+    Environment: FAILURE_STATUS
+    Default: 500

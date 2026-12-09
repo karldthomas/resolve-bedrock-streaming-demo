@@ -1,0 +1,303 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Resolve Copilot API, streaming Bedrock Lambda, and observability.
+
+Parameters:
+  CognitoUserPoolArn:
+    Type: String
+  CasesTableName:
+    Type: String
+  PolicyBucketName:
+    Type: String
+  PromptArn:
+    Type: String
+  AppConfigApplicationId:
+    Type: String
+  AppConfigEnvironmentId:
+    Type: String
+  AppConfigProfileId:
+    Type: String
+  BedrockResourceArns:
+    Type: CommaDelimitedList
+  AllowedOrigin:
+    Type: String
+  ApiStageName:
+    Type: String
+    Default: v1
+  EnableFailureInjection:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+  FailureAfterChunks:
+    Type: Number
+    Default: 0
+  FailureStatus:
+    Type: Number
+    Default: 500
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures:
+      - arm64
+    MemorySize: 512
+    Timeout: 30
+    Environment:
+      Variables:
+        CASES_TABLE_NAME: !Ref CasesTableName
+        POLICY_BUCKET_NAME: !Ref PolicyBucketName
+        ALLOWED_ORIGIN: !Ref AllowedOrigin
+        APPCONFIG_APPLICATION_IDENTIFIER: !Ref AppConfigApplicationId
+        APPCONFIG_ENVIRONMENT_IDENTIFIER: !Ref AppConfigEnvironmentId
+        APPCONFIG_PROFILE_IDENTIFIER: !Ref AppConfigProfileId
+        PROMPT_IDENTIFIER: !Ref PromptArn
+        LOG_LEVEL: INFO
+
+Resources:
+  CopilotApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: resolve-copilot-api
+      StageName: !Ref ApiStageName
+      EndpointConfiguration:
+        Type: REGIONAL
+      Cors:
+        AllowOrigin: !Sub "'${AllowedOrigin}'"
+        AllowHeaders: "'Authorization,Content-Type,Accept,X-Request-Id'"
+        AllowMethods: "'GET,POST,PATCH,OPTIONS'"
+      DefinitionBody:
+        swagger: '2.0'
+        info:
+          title: resolve-copilot-api
+          version: '1.0.2'
+        schemes:
+          - https
+        securityDefinitions:
+          CognitoAuthorizer:
+            type: apiKey
+            name: Authorization
+            in: header
+            x-amazon-apigateway-authtype: cognito_user_pools
+            x-amazon-apigateway-authorizer:
+              type: cognito_user_pools
+              providerARNs:
+                - !Ref CognitoUserPoolArn
+        paths:
+          /copilot/stream:
+            post:
+              security:
+                - CognitoAuthorizer: []
+              x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri:
+                  Fn::Sub:
+                    - arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2021-11-15/functions/${FunctionArn}/response-streaming-invocations
+                    - FunctionArn: !GetAtt CopilotStreamFunction.Arn
+                responseTransferMode: STREAM
+          /cases:
+            get:
+              security:
+                - CognitoAuthorizer: []
+              x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri:
+                  Fn::Sub:
+                    - arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${FunctionArn}/invocations
+                    - FunctionArn: !GetAtt CasesApiFunction.Arn
+          /cases/{caseId}:
+            get:
+              security:
+                - CognitoAuthorizer: []
+              parameters:
+                - name: caseId
+                  in: path
+                  required: true
+                  type: string
+              x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri:
+                  Fn::Sub:
+                    - arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${FunctionArn}/invocations
+                    - FunctionArn: !GetAtt CasesApiFunction.Arn
+          /cases/{caseId}/status:
+            patch:
+              security:
+                - CognitoAuthorizer: []
+              parameters:
+                - name: caseId
+                  in: path
+                  required: true
+                  type: string
+              x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri:
+                  Fn::Sub:
+                    - arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${FunctionArn}/invocations
+                    - FunctionArn: !GetAtt CasesApiFunction.Arn
+      MethodSettings:
+        - ResourcePath: '/*'
+          HttpMethod: '*'
+          MetricsEnabled: true
+
+  CopilotStreamFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: resolve-copilot-copilot-stream
+      Description: Streams grounded support drafts from Amazon Bedrock.
+      CodeUri: ../src/copilot-stream/
+      Handler: index.handler
+      Timeout: 180
+      MemorySize: 1024
+      Environment:
+        Variables:
+          ENABLE_FAILURE_INJECTION: !Ref EnableFailureInjection
+          FAILURE_AFTER_CHUNKS: !Ref FailureAfterChunks
+          FAILURE_STATUS: !Ref FailureStatus
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: InvokeSelectedBedrockModel
+              Effect: Allow
+              Action:
+                - bedrock:InvokeModelWithResponseStream
+              Resource: !Ref BedrockResourceArns
+            - Sid: ReadManagedPrompt
+              Effect: Allow
+              Action:
+                - bedrock:GetPrompt
+              Resource:
+                - !Ref PromptArn
+                - !Sub '${PromptArn}:*'
+            - Sid: ReadRuntimeConfiguration
+              Effect: Allow
+              Action:
+                - appconfig:StartConfigurationSession
+                - appconfig:GetLatestConfiguration
+              Resource: !Sub 'arn:${AWS::Partition}:appconfig:${AWS::Region}:${AWS::AccountId}:application/${AppConfigApplicationId}/environment/${AppConfigEnvironmentId}/configuration/${AppConfigProfileId}'
+            - Sid: ReadCaseContext
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CasesTableName}'
+            - Sid: ReadPolicyDocuments
+              Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub 'arn:${AWS::Partition}:s3:::${PolicyBucketName}/*'
+  CasesApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: resolve-copilot-cases-api
+      Description: Reads and updates synthetic support cases.
+      CodeUri: ../src/cases-api/
+      Handler: index.handler
+      Timeout: 30
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: ReadAndUpdateCases
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:UpdateItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CasesTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CasesTableName}/index/*'
+  CopilotStreamInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref CopilotStreamFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${CopilotApi}/*/POST/copilot/stream'
+
+  CasesApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref CasesApiFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${CopilotApi}/*/*/cases*'
+
+  CopilotLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${CopilotStreamFunction}
+      RetentionInDays: 30
+
+  CasesApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${CasesApiFunction}
+      RetentionInDays: 30
+
+  CopilotErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Resolve Copilot stream Lambda errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CopilotStreamFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+  CopilotThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Resolve Copilot stream Lambda throttles.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CopilotStreamFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+  CopilotApi5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Resolve Copilot API Gateway 5xx responses.
+      Namespace: AWS/ApiGateway
+      MetricName: 5XXError
+      Dimensions:
+        - Name: ApiName
+          Value: resolve-copilot-api
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+Outputs:
+  ApiId:
+    Description: API Gateway REST API ID.
+    Value: !Ref CopilotApi
+  ApiBaseUrl:
+    Description: API Gateway base URL for the frontend.
+    Value: !Sub 'https://${CopilotApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${ApiStageName}'
+  CopilotStreamFunctionArn:
+    Description: Streaming copilot Lambda ARN.
+    Value: !GetAtt CopilotStreamFunction.Arn
+  CasesApiFunctionArn:
+    Description: Cases API Lambda ARN.
+    Value: !GetAtt CasesApiFunction.Arn

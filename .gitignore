@@ -1,0 +1,72 @@
+# Operating-system files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Editor and IDE files
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Node.js and package-manager artifacts
+node_modules/
+.npm/
+.npm-cache/
+.pnpm-store/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+*.tgz
+
+# Next.js and frontend build output
+.next/
+out/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+.vercel/
+
+# Python and test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# AWS SAM and local deployment state
+.aws-sam/
+.deploy/
+.aws/
+.samconfig.toml
+samconfig.toml
+
+# Environment files, credentials, and private keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.credentials
+*.secret
+
+# Logs and local runtime files
+*.log
+*.pid
+*.pid.lock
+
+# Root-level capture/reference assets are intentionally not repository source.
+# Keep the curated README screenshots under ./images/ tracked.
+/picts.md
+/*.png
+/*.jpg
+/*.jpeg
+/*.webp
+/*.gif

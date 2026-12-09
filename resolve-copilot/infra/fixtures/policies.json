@@ -1,0 +1,38 @@
+[
+  {
+    "id": "POL-SHIP-04",
+    "title": "Carrier delays under 5 days",
+    "section": "Shipping & Delivery §4.2",
+    "excerpt": "Agents may apologize and share the updated carrier ETA. Refunds are not offered for delays under 5 business days unless the order includes paid expedited shipping."
+  },
+  {
+    "id": "POL-COMM-01",
+    "title": "Customer communication standards",
+    "section": "Tone & Commitments §1.3",
+    "excerpt": "Do not promise compensation, refunds, or delivery dates beyond what the carrier has confirmed."
+  },
+  {
+    "id": "POL-RET-02",
+    "title": "Standard return window",
+    "section": "Returns §2.1",
+    "excerpt": "Items may be returned within 30 days of delivery for a full refund to the original payment method."
+  },
+  {
+    "id": "POL-RET-05",
+    "title": "Fulfillment errors",
+    "section": "Returns §5.1",
+    "excerpt": "When the wrong item ships, issue a prepaid label and offer a replacement or refund."
+  },
+  {
+    "id": "POL-WAR-01",
+    "title": "Manufacturer warranty claims",
+    "section": "Warranty §1.1",
+    "excerpt": "Direct customers to the manufacturer claim portal and share the order number as proof of purchase."
+  },
+  {
+    "id": "POL-FUL-02",
+    "title": "Missing accessories",
+    "section": "Fulfillment §2.4",
+    "excerpt": "Ship missing standard accessories at no charge when the order record confirms the item should have been included."
+  }
+]

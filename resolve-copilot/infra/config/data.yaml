@@ -1,0 +1,6 @@
+version: 1
+parameters:
+  CasesTableName:
+    Default: resolve-copilot-cases
+  PolicyBucketPrefix:
+    Default: resolve-copilot-policy

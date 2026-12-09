@@ -1,0 +1,7 @@
+version: 1
+parameters:
+  PromptName:
+    Default: resolve-copilot-support-draft
+  BedrockModelId:
+    Environment: BEDROCK_MODEL_ID
+    Required: true

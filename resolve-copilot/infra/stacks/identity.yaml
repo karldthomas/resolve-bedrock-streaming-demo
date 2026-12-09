@@ -1,0 +1,70 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Resolve Copilot administrator-provisioned Cognito identity resources.
+
+Parameters:
+  UserPoolName:
+    Type: String
+    Default: resolve-copilot-agents
+  UserPoolClientName:
+    Type: String
+    Default: resolve-copilot-web-client
+
+Resources:
+  AgentUserPool:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      UserPoolName: !Ref UserPoolName
+      AliasAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      UsernameConfiguration:
+        CaseSensitive: false
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          RequireUppercase: true
+          TemporaryPasswordValidityDays: 7
+      UserPoolTags:
+        Application: resolve-copilot
+        ManagedBy: sam
+
+  AgentUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Ref UserPoolClientName
+      UserPoolId: !Ref AgentUserPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      RefreshTokenValidity: 30
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+
+Outputs:
+  UserPoolId:
+    Description: Cognito user pool ID for administrator-provisioned support agents.
+    Value: !Ref AgentUserPool
+  UserPoolArn:
+    Description: Cognito user pool ARN used by the API authorizer.
+    Value: !GetAtt AgentUserPool.Arn
+  UserPoolClientId:
+    Description: Public Cognito app client ID used by the browser.
+    Value: !Ref AgentUserPoolClient
+  UserPoolRegion:
+    Description: Region containing the user pool.
+    Value: !Ref AWS::Region

@@ -1,0 +1,6 @@
+version: 1
+parameters:
+  UserPoolName:
+    Default: resolve-copilot-agents
+  UserPoolClientName:
+    Default: resolve-copilot-web-client
