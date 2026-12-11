@@ -1,17 +1,18 @@
 'use client'
 
-import { History, Inbox, LogOut, Plus, Settings } from 'lucide-react'
+import { ClipboardCheck, History, Inbox, LogOut, Plus, Settings } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { toast } from 'sonner'
 import { useAuth } from '@/components/auth/auth-context'
 import { Button } from '@/components/ui/button'
-import { useActiveCases } from '@/hooks/use-cases'
+import { useActiveCases, useReviewTasks } from '@/hooks/use-cases'
 import { cn } from '@/lib/utils'
 import { Brand } from './brand'
 
 const NAV = [
   { href: '/cases', label: 'Active cases', icon: Inbox, match: (p: string) => p === '/cases' || /^\/cases\/case-/.test(p) },
+  { href: '/reviews', label: 'L2 reviews', icon: ClipboardCheck, match: (p: string) => p.startsWith('/reviews') },
   { href: '/history', label: 'History', icon: History, match: (p: string) => p.startsWith('/history') },
   { href: '/settings', label: 'Settings', icon: Settings, match: (p: string) => p.startsWith('/settings') },
 ]
@@ -20,6 +21,7 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname()
   const { user, mode, signOut } = useAuth()
   const { data: activeCases } = useActiveCases()
+  const { data: reviewTasks } = useReviewTasks()
 
   async function handleSignOut() {
     await signOut()
@@ -72,6 +74,7 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
               <item.icon className="size-4" aria-hidden="true" />
               <span className="flex-1">{item.label}</span>
               {item.href === '/cases' && <ActiveCount count={activeCases?.length} />}
+              {item.href === '/reviews' && <ActiveCount count={reviewTasks?.length} />}
             </Link>
           )
         })}

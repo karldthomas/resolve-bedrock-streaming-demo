@@ -1,11 +1,11 @@
 'use client'
 
-import { ArrowLeft, ArrowUpRight, CheckCircle2, RotateCw } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowUpRight, CheckCircle2, RotateCw } from 'lucide-react'
 import Link from 'next/link'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { useSWRConfig } from 'swr'
-import { PriorityLabel, StatusBadge } from '@/components/cases/status-badge'
+import { PriorityLabel, ReviewBadge, StatusBadge } from '@/components/cases/status-badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useAuth } from '@/components/auth/auth-context'
@@ -54,6 +54,7 @@ export function CaseWorkspace({ caseId }: { caseId: string }) {
 
   const resolved = data.status === 'resolved'
   const escalated = data.status === 'escalated'
+  const reviewPending = data.review?.status === 'pending'
 
   async function handleStatus(status: 'resolved' | 'escalated') {
     setUpdating(true)
@@ -90,6 +91,7 @@ export function CaseWorkspace({ caseId }: { caseId: string }) {
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="text-xl font-semibold tracking-tight text-balance">{data.subject}</h1>
               <StatusBadge status={data.status} />
+              {data.review && <ReviewBadge status={data.review.status} />}
             </div>
             <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
               <span className="font-mono text-xs">{data.id}</span>
@@ -107,13 +109,13 @@ export function CaseWorkspace({ caseId }: { caseId: string }) {
             <Button
               variant="outline"
               onClick={() => handleStatus('escalated')}
-              disabled={resolved || escalated || updating}
+              disabled={resolved || escalated || reviewPending || updating}
               className="border-warning/50 text-warning-foreground hover:bg-warning-soft"
             >
               <ArrowUpRight aria-hidden="true" />
               {escalated ? 'Escalated' : 'Escalate'}
             </Button>
-            <Button variant="outline" onClick={() => handleStatus('resolved')} disabled={resolved || updating}>
+            <Button variant="outline" onClick={() => handleStatus('resolved')} disabled={resolved || reviewPending || updating}>
               <CheckCircle2 aria-hidden="true" />
               {resolved ? 'Resolved' : 'Mark resolved'}
             </Button>
@@ -121,10 +123,31 @@ export function CaseWorkspace({ caseId }: { caseId: string }) {
         </div>
       </header>
 
+      {reviewPending && (
+        <div className="flex items-start gap-3 border-b border-warning/30 bg-warning-soft px-4 py-3 text-sm text-warning-foreground lg:px-8">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <div className="flex flex-col gap-1">
+            <p className="font-semibold">This case is awaiting L2 review.</p>
+            <p>{data.review?.summary ?? 'The confidence workflow is still creating the L2 task.'} The L2 reviewer has been notified, and the customer reply remains locked until a decision is recorded.</p>
+          </div>
+        </div>
+      )}
+
+      {data.review && data.review.status !== 'pending' && (
+        <div className={`flex items-start gap-3 border-b px-4 py-3 text-sm lg:px-8 ${data.review.status === 'approved' ? 'border-primary/20 bg-success-soft text-accent-foreground' : 'border-destructive/20 bg-destructive/5 text-destructive'}`}>
+          {data.review.status === 'approved' ? <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden="true" /> : <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
+          <div className="flex flex-col gap-1">
+            <p className="font-semibold">{data.review.status === 'approved' ? 'L2 approved this recommendation.' : 'L2 requested changes to this recommendation.'}</p>
+            {data.review.decisionNote && <p>{data.review.decisionNote}</p>}
+            {data.review.reviewer && <p className="text-xs opacity-80">Reviewed by {data.review.reviewer}{data.review.reviewedAt ? ` · ${formatDateTime(data.review.reviewedAt)}` : ''}</p>}
+          </div>
+        </div>
+      )}
+
       <div className="grid flex-1 grid-cols-1 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="flex min-w-0 flex-col gap-6 p-4 lg:p-8">
           <ConversationThread messages={[...data.messages, ...sent]} />
-          {!resolved && <CopilotPanel key={data.id} data={data} onInsert={handleInsert} />}
+          {!resolved && <CopilotPanel key={data.id} data={data} onInsert={handleInsert} onReviewStarted={() => void mutate()} />}
           <section aria-labelledby="timeline-heading" className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4">
             <h2 id="timeline-heading" className="text-sm font-semibold">
               Case timeline

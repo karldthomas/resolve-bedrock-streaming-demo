@@ -1,6 +1,6 @@
 import { authAdapter } from './auth'
 import { MOCK_CASES, MOCK_HISTORY } from './mock-data'
-import type { CaseStatus, CaseSummary, SupportCase } from './types'
+import type { CaseStatus, CaseSummary, ReviewDecision, ReviewTask, ReviewTaskSummary, SupportCase } from './types'
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_COPILOT_API_URL?.replace(/\/$/, '')
 const store = new Map<string, SupportCase>(MOCK_CASES.map((c) => [c.id, structuredClone(c)]))
@@ -15,6 +15,7 @@ function toSummary(c: SupportCase): CaseSummary {
     openedAt: c.openedAt,
     customerName: c.customer.name,
     orderNumber: c.order.number,
+    review: c.review,
   }
 }
 
@@ -86,5 +87,81 @@ export const casesApi = {
     if (!found) return null
     found.status = status
     return structuredClone(found)
+  },
+
+  async startReview(
+    id: string,
+    input: {
+      question: string
+      response: { agentDecision: string; agentRationale: string; customerReply: string }
+    },
+  ): Promise<ReviewTask | null> {
+    if (API_BASE_URL) {
+      const body = await remoteRequest<{ review?: ReviewTask; status?: string }>(`/cases/${encodeURIComponent(id)}/review`, {
+        method: 'POST',
+        body: JSON.stringify(input),
+      })
+      return body.review ?? null
+    }
+
+    await delay(350)
+    const found = store.get(id)
+    if (!found || found.reviewScenario !== 'ambiguous_shipping_refund') return null
+    if (found.review?.status === 'pending') return structuredClone(found.review)
+
+    const now = new Date().toISOString()
+    found.review = {
+      id: `review-${id}`,
+      level: 'L2',
+      status: 'pending',
+      confidence: 0.42,
+      riskLevel: 'high',
+      reasonCodes: ['MISSING_ELIGIBILITY_FACT', 'POLICY_AMBIGUITY'],
+      summary: 'The policy permits a refund only when the paid shipping service is verified, but that fact is missing from the case.',
+      requestedAt: now,
+      notificationSentAt: now,
+      notificationChannel: 'sns',
+      question: input.question,
+      response: input.response,
+    }
+    found.status = 'escalated'
+    return structuredClone(found.review)
+  },
+
+  async listReviews(): Promise<ReviewTaskSummary[]> {
+    if (API_BASE_URL) return remoteRequest<ReviewTaskSummary[]>('/reviews?status=pending')
+    await delay(350)
+    return [...store.values()]
+      .filter((c) => c.review?.status === 'pending')
+      .map((c) => ({
+        ...c.review!,
+        caseId: c.id,
+        subject: c.subject,
+        customerName: c.customer.name,
+        orderNumber: c.order.number,
+      }))
+  },
+
+  async decideReview(id: string, decision: ReviewDecision, decisionNote: string): Promise<ReviewTask | null> {
+    if (API_BASE_URL) {
+      const body = await remoteRequest<{ review?: ReviewTask }>(`/reviews/${encodeURIComponent(id)}/decision`, {
+        method: 'POST',
+        body: JSON.stringify({ decision, decisionNote }),
+      })
+      return body.review ?? null
+    }
+
+    await delay(350)
+    const found = [...store.values()].find((c) => c.review?.id === id)
+    if (!found?.review || found.review.status !== 'pending') return null
+    found.review = {
+      ...found.review,
+      status: decision,
+      reviewer: 'L2 Reviewer',
+      reviewedAt: new Date().toISOString(),
+      decisionNote: decisionNote.trim() || undefined,
+    }
+    found.status = decision === 'approved' ? 'open' : 'escalated'
+    return structuredClone(found.review)
   },
 }

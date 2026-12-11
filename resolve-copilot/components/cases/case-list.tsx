@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { formatDateTime } from '@/lib/format'
 import type { CaseSummary } from '@/lib/types'
-import { PriorityLabel, StatusBadge } from './status-badge'
+import { PriorityLabel, ReviewBadge, StatusBadge } from './status-badge'
 
 type Props = {
   cases: CaseSummary[] | undefined
@@ -74,6 +74,7 @@ export function CaseList({ cases, isLoading, error, onRetry, emptyTitle, emptyDe
             </div>
             <div className="flex shrink-0 flex-col items-end gap-1.5">
               <StatusBadge status={c.status} />
+              {c.review && <ReviewBadge status={c.review.status} />}
               <span className="flex items-center gap-2 text-xs text-muted-foreground">
                 <PriorityLabel priority={c.priority} />
                 <span aria-hidden="true">·</span>

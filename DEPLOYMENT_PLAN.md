@@ -1,7 +1,15 @@
 # Resolve Copilot deployment plan
 
-Status: implemented locally. No AWS resources are created or changed by this
-repository until an operator explicitly runs the deployment command.
+Status: implemented and deployed through the repository's SAM-only deployment
+path using the existing `NoTurningBack` account/profile.
+
+Deployment record (2026-12-11, `us-east-1`): the full manifest run completed
+with `AWS_PROFILE=NoTurningBack`. The data, service, and web stacks are healthy;
+the live site is [https://d3qhgxkby9xdjx.cloudfront.net](https://d3qhgxkby9xdjx.cloudfront.net),
+the review table is `ACTIVE`, the review state machine is `ACTIVE`, and the
+deployed confidence assessor returns the seeded `0.42` result for `case-1850`.
+The explicit SAM artifact bucket used for this account is
+`aws-sam-cli-managed-default-samclisourcebucket-6q32q0h5rpa3`.
 
 This plan models the deployment of the Next.js website in `resolve-copilot` as a
 small AWS proof of concept using the `aws-sam-deployment` workflow. Every
@@ -80,7 +88,11 @@ flowchart LR
     Prompt[Bedrock Prompt Management\nversioned template]
     Config[AWS AppConfig\nmodel selection]
     DB[(DynamoDB\nsynthetic cases/orders)]
+    Reviews[(DynamoDB\nL2 review tasks)]
     Policies[(S3\npolicy documents)]
+    Workflow[Step Functions\ncallback workflow]
+    SNS[Amazon SNS\nreview notification]
+    ReviewApi[ReviewApiFn\nqueue and decision API]
     Logs[CloudWatch Logs\nand alarms]
 
     Agent --> CDN
@@ -89,12 +101,22 @@ flowchart LR
     Agent -->|sign-in| Cognito
     API --> Stream
     API --> Cases
+    API --> ReviewApi
     Stream --> Config
     Stream --> Prompt
     Stream -->|selected model| Bedrock
     Stream --> DB
     Stream --> Policies
     Cases --> DB
+    ReviewApi --> Reviews
+    ReviewApi --> DB
+    ReviewApi --> Workflow
+    Workflow --> Assess[AssessConfidenceFn]
+    Workflow --> Human[HumanReviewFn\nwaitForTaskToken]
+    Human --> Reviews
+    Human --> DB
+    Human --> SNS
+    ReviewApi -->|SendTaskSuccess| Workflow
     Cases --> Policies
     Stream --> Logs
     Cases --> Logs
@@ -215,10 +237,13 @@ fall back to the shared global namespace.
 
 The application stacks manage the policy and site buckets. The SAM artifact
 bucket is a one-time account bootstrap prerequisite, supplied to the
-orchestrator as `SAM_ARTIFACT_BUCKET`. It must be created with the same
-account-regional namespace settings and passed to every `sam deploy` command.
-This avoids `--resolve-s3`, whose automatically managed bucket cannot be
-configured by this plan with the account-regional namespace property.
+orchestrator as `SAM_ARTIFACT_BUCKET` and passed explicitly to every
+`sam deploy` command. For this already-provisioned `NoTurningBack` account, the
+deployment uses the existing us-east-1 SAM bucket
+`aws-sam-cli-managed-default-samclisourcebucket-6q32q0h5rpa3`; it is not
+created or deleted by this change. A fresh account should bootstrap the
+`resolve-copilot-artifacts` account-regional bucket before running the plan.
+This avoids `--resolve-s3` and keeps artifact handling on one explicit path.
 
 ### `identity` stack
 
@@ -271,6 +296,14 @@ Outputs saved to deployment context:
 - `CasesTableArn`
 - `PolicyBucketName`
 - `PolicyBucketArn`
+- `ReviewTasksTableName`
+- `ReviewTasksTableArn`
+
+The review table is the browser-visible source of truth for human-in-the-loop
+state. It uses `reviewId` as its primary key and a `StatusIndex` on
+`status`/`requestedAt` so the L2 queue can query pending work without scanning
+the cases table. Task tokens and execution identifiers are stored only in this
+table and are never returned by the API.
 
 The `seed_fixtures` lifecycle handler loads synthetic data only after the data
 stack succeeds. It must be safe to run again and must never delete existing
@@ -314,6 +347,15 @@ Resources:
 - a Cognito user-pool authorizer on all protected routes;
 - `CopilotStreamFn` for the Bedrock streaming endpoint;
 - `CasesApiFn` for normal case reads, order lookup, and status updates;
+- `AssessConfidenceFn` for the deterministic seeded ambiguity assessment;
+- `HumanReviewFn` for the Step Functions callback task, durable review record,
+  case-state update, and SNS notification;
+- `ReviewApiFn` for starting workflows, listing pending L2 work, and recording
+  decisions; and
+- a standard `AWS::Serverless::StateMachine` named
+  `resolve-copilot-review-workflow` using the Lambda callback integration;
+- an SNS topic for review notifications, with an optional email subscription
+  controlled by `ReviewNotificationEmail`;
 - least-privilege IAM policies, including AppConfig data-plane reads and
   Bedrock prompt reads;
 - Lambda log groups; and
@@ -328,6 +370,49 @@ API routes:
 | `GET` | `/cases` | `CasesApiFn` | Lists active or historical cases. |
 | `GET` | `/cases/{caseId}` | `CasesApiFn` | Returns case and order context. |
 | `PATCH` | `/cases/{caseId}/status` | `CasesApiFn` | Updates the support-case status. |
+| `POST` | `/cases/{caseId}/review` | `ReviewApiFn` | Starts the confidence assessment/workflow for a completed draft. |
+| `GET` | `/reviews?status=pending` | `ReviewApiFn` | Lists durable pending L2 tasks for the shared review queue. |
+| `GET` | `/reviews/{reviewId}` | `ReviewApiFn` | Returns one review without its callback token. |
+| `POST` | `/reviews/{reviewId}/decision` | `ReviewApiFn` | Records the L2 decision/note and releases the callback task. |
+
+All review routes use the same Cognito authorizer and API Gateway REST API as
+the case workspace. There is no second website or browser-to-SNS connection.
+SNS is the out-of-band notification; the browser surfaces the task by polling
+the authenticated API and reading the review state persisted in DynamoDB.
+
+### Review workflow IaC contract
+
+The review path is intentionally modeled as durable AWS resources rather than
+frontend-only state:
+
+```text
+POST /cases/{caseId}/review
+  -> Step Functions execution
+  -> AssessConfidenceFn
+  -> Choice(reviewRequired)
+  -> HumanReviewFn.waitForTaskToken
+       -> ReviewTasksTable + CasesTable + ReviewNotificationTopic
+  -> L2 POST /reviews/{reviewId}/decision
+       -> ReviewTasksTable + CasesTable
+       -> states:SendTaskSuccess
+  -> workflow completes
+```
+
+`ReviewTasksTable` stores the callback token privately. `ReviewApiFn` is the
+only component allowed to call `states:SendTaskSuccess`; it also uses a
+conditional update so two L2 reviewers cannot decide the same task. The case
+record stores a token-free review projection so the original agent can see the
+decision note. `ReviewNotificationEmail` is optional: when it is empty, SNS
+still records/publishes the notification for a future subscriber and the
+in-app queue is the live demonstration surface.
+
+The deployment remains manifest-driven and SAM-only. The data stack is built
+and deployed before the service stack, so the service receives
+`ReviewTasksTableName` through the deployment context. Each stack write runs
+`sam build` and then `sam deploy` with the explicit regional artifact bucket;
+the repo-local Python orchestrator reads outputs with boto3 and runs the
+fixture/frontend lifecycle hooks. No direct CloudFormation write command is
+used.
 
 The streaming route is modeled in the SAM `AWS::Serverless::Api` inline
 OpenAPI definition with
@@ -391,6 +476,9 @@ Outputs saved to deployment context:
 - `ApiBaseUrl`
 - `CopilotStreamFunctionArn`
 - `CasesApiFunctionArn`
+- `ReviewApiFunctionArn`
+- `ReviewWorkflowArn`
+- `ReviewNotificationTopicArn`
 
 ### `web` stack
 
@@ -461,6 +549,65 @@ The end-to-end flow is:
 
 The website must never auto-send an AI-generated reply. The human agent owns
 the final approval and customer communication.
+
+### L2 human-in-the-loop demonstration
+
+The POC also includes a seeded ambiguous case, `case-1850`, so the escalation
+path is deterministic and easy to demonstrate. Daniel Kim says he paid for
+expedited delivery, but the case/order facts do not verify the paid service
+level. `POL-SHIP-07` allows a refund only when that fact is verified. The
+assistant therefore produces a cautious draft, and the confidence workflow
+returns:
+
+```json
+{
+  "reviewRequired": true,
+  "confidence": 0.42,
+  "riskLevel": "high",
+  "reasonCodes": ["MISSING_ELIGIBILITY_FACT", "POLICY_AMBIGUITY"]
+}
+```
+
+The `0.42` score is a seeded rubric result for the demo, not a claim that a
+general-purpose model exposes a calibrated probability. The implementation
+keeps `AssessConfidenceFn` as the replacement seam for a later evaluator or
+LLM-based confidence rubric. The important behavior is that low confidence is
+based on a missing eligibility fact and policy ambiguity, not on a random
+failure.
+
+The browser flow is:
+
+1. The agent opens `case-1850` and generates a complete Copilot draft.
+2. The browser posts the question and completed response to
+   `POST /cases/case-1850/review`.
+3. Step Functions invokes `AssessConfidenceFn`. Because the seeded scenario is
+   ambiguous, it invokes `HumanReviewFn` with `waitForTaskToken`.
+4. `HumanReviewFn` writes a pending review task, updates the case to
+   `escalated`, and publishes an SNS message. The task token remains server
+   side.
+5. The same website shows an `Awaiting L2` badge, a locked customer action,
+   the confidence/reason codes, and a link to `/reviews`.
+6. The L2 reviewer opens `/reviews` in the same UI, adds an approval or change
+   note, and submits the decision. The API writes the note to both the review
+   task and the case projection, then calls `SendTaskSuccess` to release the
+   Step Functions callback.
+7. The original case workspace's SWR revalidation observes the updated case.
+   It shows the L2 note and reviewer, and only an approved recommendation can
+   unlock the customer-facing action. A rejected recommendation stays
+   escalated and asks the agent to regenerate before sending.
+
+The shared UI is intentional for the demonstration: `/cases/[caseId]` is the
+agent workspace and `/reviews` is the role-specific queue in the same deployed
+site. In a real deployment, different Cognito users/groups can receive
+different authorization to the same routes; the POC avoids maintaining two
+websites while preserving the cross-user audit behavior. The original agent
+does not need to receive the SNS message because the case record and review
+record are the durable browser-facing channel.
+
+The UI uses a `stale-while-revalidate` polling pattern (SWR): the case view
+polls while this review is starting or pending, and the L2 queue polls pending
+tasks every five seconds. This makes the browser responsive immediately while
+eventually reflecting the asynchronous SNS/Step Functions workflow.
 
 ### Request and prompt contract
 
@@ -633,6 +780,13 @@ The case study is complete when all of the following are true:
 - a retry never duplicates the discarded partial text;
 - a missing terminal event marks the draft incomplete;
 - the failure-injection controls reproduce each state deterministically;
+- `case-1850` produces a deterministic low-confidence (`0.42`) assessment and
+  creates exactly one pending L2 task;
+- SNS notification publication and browser queue visibility are both observed;
+- the L2 reviewer can approve or reject with a note in the same website;
+- the original case view shows the L2 decision/note after revalidation;
+- pending review blocks customer-facing actions, approval unlocks them, and
+  rejection requires a regenerated draft; and
 - CloudWatch records request ID, case ID, chunk count, time to first token,
   completion state, error type, original status, and retry count; and
 - the agent can always discard the draft and continue manually.
@@ -646,8 +800,10 @@ The case study is complete when all of the following are true:
   deployment configuration rather than request data. The active model is
   selected by AppConfig, not by the browser request.
 - Limit Lambda permissions to the AppConfig configuration, managed prompt,
-  allowlisted Bedrock targets, cases table, policy prefix, and CloudWatch
-  Logs.
+  allowlisted Bedrock targets, cases table, review-task table, review workflow,
+  notification topic, policy prefix, and CloudWatch Logs.
+- Never return Step Functions task tokens, execution internals, or AWS
+  credentials to the browser; the review API is the only callback boundary.
 - Keep the frontend bucket private behind CloudFront Origin Access Control.
 - Redact generated text and prompt contents from ordinary logs.
 - Add alarms for incomplete-stream rate, Lambda errors, throttles, API 5xx
@@ -666,8 +822,8 @@ region.
 
 ## 6. Repository deployment layout
 
-This plan file is kept at the workspace root. The implementation should add
-the following repository-owned structure under the `resolve-copilot` website
+This plan file is kept at the workspace root. The implementation contains the
+following repository-owned structure under the `resolve-copilot` website
 directory:
 
 ```text
@@ -692,7 +848,10 @@ resolve-copilot/
 │   │   └── policies.json
 │   └── src/
 │       ├── copilot-stream/
-│       └── cases-api/
+│       ├── cases-api/
+│       ├── assess-confidence/
+│       ├── human-review/
+│       └── review-api/
 ├── cloudformation/
 │   ├── manifest.py
 │   ├── deploy.py

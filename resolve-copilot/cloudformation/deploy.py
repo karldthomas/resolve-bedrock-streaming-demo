@@ -161,7 +161,15 @@ def resolve_parameters(
 
 
 def parameter_overrides(values: Mapping[str, Any]) -> list[str]:
-    return [f"{key}={_stringify(values[key])}" for key in sorted(values)]
+    # SAM's `--parameter-overrides` parser rejects an empty `Key=` token.
+    # Optional template parameters should use their CloudFormation default
+    # when the resolved configuration is empty, while required parameters have
+    # already been rejected by resolve_parameters above.
+    return [
+        f"{key}={_stringify(values[key])}"
+        for key in sorted(values)
+        if values[key] is not None and _stringify(values[key]) != ""
+    ]
 
 
 def stack_dependencies(manifest: DeploymentManifest, stack_id: str) -> set[str]:

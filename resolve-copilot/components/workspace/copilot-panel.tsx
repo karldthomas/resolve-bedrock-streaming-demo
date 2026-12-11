@@ -1,25 +1,29 @@
 'use client'
 
 import { AlertTriangle, Check, Copy, Loader2, PencilLine, RotateCw, Send, Sparkles, Square } from 'lucide-react'
-import { type ChangeEvent, useState } from 'react'
+import { type ChangeEvent, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useAuth } from '@/components/auth/auth-context'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { useCopilotStream, type CopilotStreamState } from '@/hooks/use-copilot-stream'
+import { casesApi } from '@/lib/cases-api'
 import type { SupportCase } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 type Props = {
   data: SupportCase
   onInsert: (reply: string) => void
+  onReviewStarted: () => void
 }
 
-export function CopilotPanel({ data, onInsert }: Props) {
+export function CopilotPanel({ data, onInsert, onReviewStarted }: Props) {
   const { getIdToken, markSessionExpired } = useAuth()
   const [question, setQuestion] = useState(data.suggestedQuestion)
   const [editedReply, setEditedReply] = useState<string | null>(null)
+  const [reviewState, setReviewState] = useState<'idle' | 'starting' | 'started' | 'failed'>('idle')
+  const reviewAttemptRef = useRef<string | null>(null)
   const { state, generate, regenerate, cancel, isBusy, isComplete } = useCopilotStream({
     caseId: data.id,
     conversationId: data.conversationId,
@@ -30,6 +34,37 @@ export function CopilotPanel({ data, onInsert }: Props) {
   const response = state.response
   const customerReply = editedReply ?? response.customerReply
   const canGenerate = question.trim().length > 0 && !isBusy
+  const isAmbiguousCase = data.reviewScenario === 'ambiguous_shipping_refund'
+  const reviewDecisionRecorded = data.review?.status === 'approved' || data.review?.status === 'rejected'
+  const workflowStillStarting = (reviewState === 'starting' || reviewState === 'started') && !reviewDecisionRecorded
+  const reviewPending = data.review?.status === 'pending' || workflowStillStarting
+  const reviewRejected = data.review?.status === 'rejected'
+  const sendBlocked = reviewPending || reviewRejected
+
+  useEffect(() => {
+    if (!isComplete || !isAmbiguousCase || data.review?.status === 'pending') return
+    const attemptKey = state.requestId ?? `${state.question}:${response.agentDecision}:${response.customerReply}`
+    if (reviewAttemptRef.current === attemptKey) return
+    reviewAttemptRef.current = attemptKey
+    setReviewState('starting')
+    void casesApi
+      .startReview(data.id, { question: state.question, response })
+      .then((review) => {
+        if (!review) {
+          setReviewState('started')
+          toast.success('L2 review workflow started')
+          onReviewStarted()
+          return
+        }
+        setReviewState('started')
+        toast.success('L2 review requested; the reviewer has been notified')
+        onReviewStarted()
+      })
+      .catch(() => {
+        setReviewState('failed')
+        toast.error('The L2 review workflow could not be started. Try again.')
+      })
+  }, [data.id, data.review?.status, isAmbiguousCase, isComplete, onReviewStarted, response, state.question, state.requestId])
 
   function handleGenerate() {
     if (!canGenerate) return
@@ -55,6 +90,7 @@ export function CopilotPanel({ data, onInsert }: Props) {
   }
 
   function handleInsert() {
+    if (sendBlocked) return
     onInsert(customerReply)
     toast.success('Reply sent to customer')
   }
@@ -99,6 +135,27 @@ export function CopilotPanel({ data, onInsert }: Props) {
 
       {state.discardedPartial && isBusy && (
         <p className="text-xs text-muted-foreground">The previous incomplete draft was discarded.</p>
+      )}
+
+      {isAmbiguousCase && !data.review && reviewState === 'idle' && (
+        <div role="status" className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-soft p-3 text-sm text-warning-foreground">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <span>This case is intentionally ambiguous. A completed draft will be sent to L2 for review before it can be sent.</span>
+        </div>
+      )}
+
+      {reviewPending && (
+        <div role="status" className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-soft p-3 text-sm text-warning-foreground">
+          <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin" aria-hidden="true" />
+          <span>The draft is awaiting L2 review. The reviewer has been notified and customer-facing actions are locked.</span>
+        </div>
+      )}
+
+      {reviewRejected && data.review?.decisionNote && (
+        <div role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <span><strong>L2 requested changes:</strong> {data.review.decisionNote} Regenerate the draft before sending.</span>
+        </div>
       )}
 
       {state.phase === 'retrying' && state.failure && (
@@ -195,13 +252,16 @@ export function CopilotPanel({ data, onInsert }: Props) {
               <PencilLine aria-hidden="true" />
               Edit reply
             </Button>
-            <Button size="sm" onClick={handleInsert} disabled={!isComplete || !customerReply.trim()}>
+            <Button size="sm" onClick={handleInsert} disabled={!isComplete || !customerReply.trim() || sendBlocked}>
               <Send aria-hidden="true" />
               Send to customer
             </Button>
           </div>
           {!isComplete && (
             <p className="w-full text-xs text-muted-foreground">Actions unlock once the draft is complete.</p>
+          )}
+          {isComplete && sendBlocked && (
+            <p className="w-full text-xs text-warning-foreground">Customer actions unlock after L2 approves this recommendation.</p>
           )}
         </div>
       )}

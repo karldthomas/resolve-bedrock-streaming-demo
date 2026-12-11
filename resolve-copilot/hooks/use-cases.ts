@@ -12,5 +12,15 @@ export function useCaseHistory() {
 }
 
 export function useCase(id: string) {
-  return useSWR(['case', id], () => casesApi.getCase(id))
+  return useSWR(['case', id], () => casesApi.getCase(id), {
+    refreshInterval: (latest) =>
+      latest?.review?.status === 'pending' ||
+      (latest?.reviewScenario === 'ambiguous_shipping_refund' && !latest.review && latest.status !== 'resolved')
+        ? 5000
+        : 0,
+  })
+}
+
+export function useReviewTasks() {
+  return useSWR('reviews:pending', () => casesApi.listReviews(), { refreshInterval: 5000 })
 }

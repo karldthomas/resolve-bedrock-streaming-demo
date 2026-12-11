@@ -30,6 +30,12 @@ const MOCK_RESPONSE_FOR: Record<string, Record<CopilotResponseField, string>> = 
     customerReply:
       'The pump issue is covered by the manufacturer warranty through June 18, 2028. The next step is to start a claim through the manufacturer portal using order #1831 as proof of purchase.',
   },
+  'case-1850': {
+    agentDecision: 'Do not promise a refund yet; route the request to L2 because the paid shipping service cannot be verified.',
+    agentRationale: 'POL-SHIP-07 permits a refund when paid expedited shipping missed its commitment, but the case record does not identify the purchased service level.',
+    customerReply:
+      'I’m sorry your projector missed its committed delivery date. I’m checking whether the expedited shipping charge qualifies for a refund. I need to verify the shipping service before I promise a refund, and I’ll follow up after that review.',
+  },
 }
 
 const FALLBACK_RESPONSE: Record<CopilotResponseField, string> = {

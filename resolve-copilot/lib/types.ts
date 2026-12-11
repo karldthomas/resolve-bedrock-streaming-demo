@@ -1,5 +1,30 @@
 export type CaseStatus = 'open' | 'pending' | 'awaiting_customer' | 'escalated' | 'resolved'
 
+export type ReviewDecision = 'approved' | 'rejected'
+export type ReviewStatus = 'pending' | ReviewDecision
+
+export type ReviewTask = {
+  id: string
+  level: 'L2'
+  status: ReviewStatus
+  confidence: number
+  riskLevel: 'medium' | 'high'
+  reasonCodes: string[]
+  summary: string
+  requestedAt: string
+  notificationSentAt?: string
+  notificationChannel?: 'sns'
+  reviewer?: string
+  reviewedAt?: string
+  decisionNote?: string
+  question?: string
+  response?: {
+    agentDecision: string
+    agentRationale: string
+    customerReply: string
+  }
+}
+
 export type Message = {
   id: string
   author: 'customer' | 'agent' | 'system'
@@ -65,9 +90,19 @@ export type SupportCase = {
   timeline: TimelineEvent[]
   messages: Message[]
   suggestedQuestion: string
+  reviewScenario?: 'ambiguous_shipping_refund'
+  review?: ReviewTask
 }
 
 export type CaseSummary = Pick<SupportCase, 'id' | 'status' | 'priority' | 'subject' | 'openedAt'> & {
+  customerName: string
+  orderNumber: string
+  review?: ReviewTask
+}
+
+export type ReviewTaskSummary = ReviewTask & {
+  caseId: string
+  subject: string
   customerName: string
   orderNumber: string
 }

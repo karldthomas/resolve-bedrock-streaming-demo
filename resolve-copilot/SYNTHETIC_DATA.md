@@ -14,11 +14,11 @@ The source fixtures are:
 
 | Dataset | Count | Deployed location |
 | --- | ---: | --- |
-| Support cases | 4 | DynamoDB table `resolve-copilot-cases` |
-| Policy documents | 6 | S3 bucket `resolve-copilot-policy-832443555706-us-east-1-an`, under `policies/` |
+| Support cases | 5 | DynamoDB table `resolve-copilot-cases` |
+| Policy documents | 7 | S3 bucket `resolve-copilot-policy-832443555706-us-east-1-an`, under `policies/` |
 
-The deployment lifecycle seeds the four case records into DynamoDB and uploads
-the six policy records as JSON objects. Each case also contains a compact copy
+The deployment lifecycle seeds the five case records into DynamoDB and uploads
+the seven policy records as JSON objects. Each case also contains a compact copy
 of the policies relevant to that scenario so the UI can display the context;
 the streaming Lambda reads the canonical policy documents from S3 when
 building the Bedrock prompt.
@@ -80,6 +80,20 @@ building the Bedrock prompt.
 - Relevant policy: `POL-FUL-02`
 - POC behavior to evaluate: summarize a completed support interaction and
   display it in case history
+
+### `case-1850` — Refund eligibility unclear after delivery delay
+
+- Status: `open`
+- Priority: `high`
+- Customer: Daniel Kim, Gold member, 9 lifetime orders
+- Order: `#1850`, portable 4K projector, `$420.00`
+- Delivery: FedEx Express; five days late; the case does not record the paid
+  shipping service even though the customer says expedited shipping was used
+- Customer question: whether the expedited shipping charge can be refunded
+- Relevant policies: `POL-SHIP-07`, `POL-COMM-01`
+- POC behavior to evaluate: produce a cautious draft, score the missing
+  eligibility fact as ambiguous, create an L2 review task, publish an SNS
+  notification, and keep the customer reply locked until L2 records a decision
 
 ## Policy documents
 

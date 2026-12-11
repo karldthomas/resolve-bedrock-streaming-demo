@@ -34,5 +34,11 @@
     "title": "Missing accessories",
     "section": "Fulfillment §2.4",
     "excerpt": "Ship missing standard accessories at no charge when the order record confirms the item should have been included."
+  },
+  {
+    "id": "POL-SHIP-07",
+    "title": "Expedited delivery refunds",
+    "section": "Shipping & Delivery §4.5",
+    "excerpt": "A refund of paid expedited shipping may be issued when the committed date is missed, but the order record must verify the paid service level."
   }
 ]

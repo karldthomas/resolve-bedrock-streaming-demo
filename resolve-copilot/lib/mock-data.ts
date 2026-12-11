@@ -200,6 +200,78 @@ export const MOCK_CASES: SupportCase[] = [
     ],
     suggestedQuestion: 'Is the pump noise covered under warranty, and what are the next steps?',
   },
+  {
+    id: 'case-1850',
+    conversationId: 'conv-50',
+    status: 'open',
+    priority: 'high',
+    subject: 'Refund eligibility unclear after delivery delay',
+    openedAt: '2026-12-10T14:22:00Z',
+    reviewScenario: 'ambiguous_shipping_refund',
+    customer: { name: 'Daniel Kim', email: 'daniel.kim@example.com', tier: 'Gold member', lifetimeOrders: 9 },
+    order: {
+      number: '#1850',
+      placedAt: '2026-12-04T10:18:00Z',
+      total: '$420.00',
+      paymentMethod: 'Visa •• 7731',
+      items: [{ name: 'Portable 4K projector', sku: 'VID-PROJ-4K', qty: 1, price: '$420.00' }],
+    },
+    delivery: {
+      carrier: 'FedEx Express',
+      trackingNumber: '7845 1100 1850',
+      status: 'delayed',
+      originalEta: '2026-12-06',
+      updatedEta: '2026-12-11',
+      delayDays: 5,
+    },
+    returns: {
+      eligible: true,
+      windowEndsAt: '2027-01-10',
+      note: '30-day return window starts at delivery. Item must be unopened or in like-new condition.',
+    },
+    warranty: {
+      coverage: '1-year manufacturer limited warranty',
+      expiresAt: '2027-12-11',
+      note: 'Begins on delivery date. Covers defects, not shipping delays.',
+    },
+    policies: [
+      {
+        id: 'POL-SHIP-07',
+        title: 'Expedited delivery refunds',
+        section: 'Shipping & Delivery §4.5',
+        excerpt: 'A refund of paid expedited shipping may be issued when the committed date is missed, but the order record must verify the paid service level.',
+      },
+      {
+        id: 'POL-COMM-01',
+        title: 'Customer communication standards',
+        section: 'Tone & Commitments §1.3',
+        excerpt: 'Do not promise compensation, refunds, or delivery dates beyond what the carrier has confirmed.',
+      },
+    ],
+    timeline: [
+      { id: 't1', label: 'Order placed', detail: 'Shipping service not recorded in case data', at: '2026-12-04T10:18:00Z', tone: 'neutral' },
+      { id: 't2', label: 'Payment captured', detail: 'Visa •• 7731 · $420.00', at: '2026-12-04T10:19:00Z', tone: 'positive' },
+      { id: 't3', label: 'Carrier delay reported', detail: 'FedEx missed the original committed date', at: '2026-12-07T08:40:00Z', tone: 'attention' },
+      { id: 't4', label: 'Customer contacted support', detail: 'Customer says expedited shipping was purchased', at: '2026-12-10T14:22:00Z', tone: 'attention' },
+    ],
+    messages: [
+      {
+        id: 'm1',
+        author: 'customer',
+        name: 'Daniel Kim',
+        body: 'The projector was supposed to arrive on the 6th. I paid for expedited delivery because I need it for an event this weekend.',
+        sentAt: '2026-12-10T14:22:00Z',
+      },
+      {
+        id: 'm2',
+        author: 'customer',
+        name: 'Daniel Kim',
+        body: 'Can you refund the expedited shipping charge?',
+        sentAt: '2026-12-10T14:24:00Z',
+      },
+    ],
+    suggestedQuestion: 'Can I approve a refund for the delayed expedited delivery?',
+  },
 ]
 
 export const MOCK_HISTORY: CaseSummary[] = [
@@ -233,4 +305,11 @@ I'm sorry you received the wrong color. That's our mistake, and I'd be glad to f
 Hi Priya,
 
 Thanks for reaching out about your espresso machine. Pump issues are covered under the 2-year manufacturer warranty, which runs until June 18, 2028. The quickest way to start a claim is through the manufacturer's portal, using order #1831 as your proof of purchase [POL-WAR-01]. I'm happy to send you the link and stay on this thread if you need help.`,
+  'case-1850': `Here's a suggested reply:
+
+Hi Daniel,
+
+I'm sorry your projector missed its committed delivery date. I am checking whether the expedited shipping charge is eligible for a refund. The case notes confirm the delay, but they do not show which paid shipping service was selected, so I need a specialist to verify that detail before I promise a refund.
+
+I'll follow up as soon as that review is complete.`,
 }

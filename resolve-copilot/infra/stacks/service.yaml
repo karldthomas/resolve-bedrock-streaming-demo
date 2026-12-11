@@ -7,6 +7,8 @@ Parameters:
     Type: String
   CasesTableName:
     Type: String
+  ReviewTasksTableName:
+    Type: String
   PolicyBucketName:
     Type: String
   PromptArn:
@@ -21,6 +23,9 @@ Parameters:
     Type: CommaDelimitedList
   AllowedOrigin:
     Type: String
+  ReviewNotificationEmail:
+    Type: String
+    Default: ''
   ApiStageName:
     Type: String
     Default: v1
@@ -35,6 +40,9 @@ Parameters:
     Type: Number
     Default: 500
 
+Conditions:
+  HasReviewNotificationEmail: !Not [!Equals [!Ref ReviewNotificationEmail, '']]
+
 Globals:
   Function:
     Runtime: nodejs22.x
@@ -45,6 +53,7 @@ Globals:
     Environment:
       Variables:
         CASES_TABLE_NAME: !Ref CasesTableName
+        REVIEW_TASKS_TABLE_NAME: !Ref ReviewTasksTableName
         POLICY_BUCKET_NAME: !Ref PolicyBucketName
         ALLOWED_ORIGIN: !Ref AllowedOrigin
         APPCONFIG_APPLICATION_IDENTIFIER: !Ref AppConfigApplicationId
@@ -138,6 +147,65 @@ Resources:
                   Fn::Sub:
                     - arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${FunctionArn}/invocations
                     - FunctionArn: !GetAtt CasesApiFunction.Arn
+          /cases/{caseId}/review:
+            post:
+              security:
+                - CognitoAuthorizer: []
+              parameters:
+                - name: caseId
+                  in: path
+                  required: true
+                  type: string
+              x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri:
+                  Fn::Sub:
+                    - arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${FunctionArn}/invocations
+                    - FunctionArn: !GetAtt ReviewApiFunction.Arn
+          /reviews:
+            get:
+              security:
+                - CognitoAuthorizer: []
+              x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri:
+                  Fn::Sub:
+                    - arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${FunctionArn}/invocations
+                    - FunctionArn: !GetAtt ReviewApiFunction.Arn
+          /reviews/{reviewId}:
+            get:
+              security:
+                - CognitoAuthorizer: []
+              parameters:
+                - name: reviewId
+                  in: path
+                  required: true
+                  type: string
+              x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri:
+                  Fn::Sub:
+                    - arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${FunctionArn}/invocations
+                    - FunctionArn: !GetAtt ReviewApiFunction.Arn
+          /reviews/{reviewId}/decision:
+            post:
+              security:
+                - CognitoAuthorizer: []
+              parameters:
+                - name: reviewId
+                  in: path
+                  required: true
+                  type: string
+              x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                uri:
+                  Fn::Sub:
+                    - arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${FunctionArn}/invocations
+                    - FunctionArn: !GetAtt ReviewApiFunction.Arn
       MethodSettings:
         - ResourcePath: '/*'
           HttpMethod: '*'
@@ -208,6 +276,159 @@ Resources:
               Resource:
                 - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CasesTableName}'
                 - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CasesTableName}/index/*'
+
+  ReviewNotificationTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: resolve-copilot-review-notifications
+      Tags:
+        - Key: Application
+          Value: resolve-copilot
+        - Key: ManagedBy
+          Value: sam
+
+  ReviewNotificationSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasReviewNotificationEmail
+    Properties:
+      TopicArn: !Ref ReviewNotificationTopic
+      Protocol: email
+      Endpoint: !Ref ReviewNotificationEmail
+
+  AssessConfidenceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: resolve-copilot-assess-confidence
+      Description: Applies the deterministic confidence rubric for the L2 review POC.
+      CodeUri: ../src/assess-confidence/
+      Handler: index.handler
+      Timeout: 10
+      MemorySize: 256
+
+  HumanReviewFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: resolve-copilot-human-review
+      Description: Persists an L2 task, updates the case, and sends the SNS notification.
+      CodeUri: ../src/human-review/
+      Handler: index.handler
+      Timeout: 30
+      Environment:
+        Variables:
+          REVIEW_NOTIFICATION_TOPIC_ARN: !Ref ReviewNotificationTopic
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: WriteReviewTask
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ReviewTasksTableName}'
+            - Sid: UpdateCaseReviewState
+              Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CasesTableName}'
+            - Sid: NotifyReviewers
+              Effect: Allow
+              Action:
+                - sns:Publish
+              Resource: !Ref ReviewNotificationTopic
+
+  ReviewApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: resolve-copilot-review-api
+      Description: Starts L2 review workflows, lists pending tasks, and records decisions.
+      CodeUri: ../src/review-api/
+      Handler: index.handler
+      Timeout: 30
+      Environment:
+        Variables:
+          REVIEW_STATE_MACHINE_ARN: !Ref ReviewWorkflow
+          REVIEW_NOTIFICATION_TOPIC_ARN: !Ref ReviewNotificationTopic
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: ReadAndUpdateReviewTasks
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:UpdateItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ReviewTasksTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ReviewTasksTableName}/index/*'
+            - Sid: ReadAndUpdateCases
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CasesTableName}'
+            - Sid: StartReviewWorkflow
+              Effect: Allow
+              Action:
+                - states:StartExecution
+              Resource: !Ref ReviewWorkflow
+            - Sid: CompleteReviewCallback
+              Effect: Allow
+              Action:
+                - states:SendTaskSuccess
+              Resource: '*'
+
+  ReviewWorkflow:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Name: resolve-copilot-review-workflow
+      Type: STANDARD
+      Definition:
+        StartAt: AssessConfidence
+        States:
+          AssessConfidence:
+            Type: Task
+            Resource: ${LambdaInvokeResource}
+            Parameters:
+              FunctionName: ${AssessConfidenceFunctionArn}
+              Payload.$: $
+            ResultSelector:
+              reviewRequired.$: $.Payload.reviewRequired
+              confidence.$: $.Payload.confidence
+              riskLevel.$: $.Payload.riskLevel
+              reasonCodes.$: $.Payload.reasonCodes
+              summary.$: $.Payload.summary
+            ResultPath: $.assessment
+            Next: ConfidenceChoice
+          ConfidenceChoice:
+            Type: Choice
+            Choices:
+              - Variable: $.assessment.reviewRequired
+                BooleanEquals: true
+                Next: HumanReview
+            Default: Completed
+          HumanReview:
+            Type: Task
+            Resource: ${LambdaWaitForTokenResource}
+            Parameters:
+              FunctionName: ${HumanReviewFunctionArn}
+              Payload:
+                taskToken.$: $$.Task.Token
+                executionArn.$: $$.Execution.Id
+                input.$: $
+            TimeoutSeconds: 86400
+            ResultPath: $.reviewDecision
+            Next: Completed
+          Completed:
+            Type: Succeed
+      DefinitionSubstitutions:
+        LambdaInvokeResource: !Sub 'arn:${AWS::Partition}:states:::lambda:invoke'
+        LambdaWaitForTokenResource: !Sub 'arn:${AWS::Partition}:states:::lambda:invoke.waitForTaskToken'
+        AssessConfidenceFunctionArn: !GetAtt AssessConfidenceFunction.Arn
+        HumanReviewFunctionArn: !GetAtt HumanReviewFunction.Arn
+      Policies:
+        - LambdaInvokePolicy:
+            FunctionName: !Ref AssessConfidenceFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref HumanReviewFunction
   CopilotStreamInvokePermission:
     Type: AWS::Lambda::Permission
     Properties:
@@ -224,6 +445,22 @@ Resources:
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${CopilotApi}/*/*/cases*'
 
+  ReviewApiCaseReviewInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref ReviewApiFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${CopilotApi}/*/POST/cases/*/review'
+
+  ReviewApiReviewsInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref ReviewApiFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${CopilotApi}/*/*/reviews*'
+
   CopilotLogGroup:
     Type: AWS::Logs::LogGroup
     DeletionPolicy: Retain
@@ -238,6 +475,30 @@ Resources:
     UpdateReplacePolicy: Retain
     Properties:
       LogGroupName: !Sub /aws/lambda/${CasesApiFunction}
+      RetentionInDays: 30
+
+  AssessConfidenceLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AssessConfidenceFunction}
+      RetentionInDays: 30
+
+  HumanReviewLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${HumanReviewFunction}
+      RetentionInDays: 30
+
+  ReviewApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${ReviewApiFunction}
       RetentionInDays: 30
 
   CopilotErrorsAlarm:
@@ -288,6 +549,22 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
 
+  ReviewApiErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Resolve Copilot review API Lambda errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ReviewApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
 Outputs:
   ApiId:
     Description: API Gateway REST API ID.
@@ -301,3 +578,12 @@ Outputs:
   CasesApiFunctionArn:
     Description: Cases API Lambda ARN.
     Value: !GetAtt CasesApiFunction.Arn
+  ReviewApiFunctionArn:
+    Description: L2 review API Lambda ARN.
+    Value: !GetAtt ReviewApiFunction.Arn
+  ReviewWorkflowArn:
+    Description: Step Functions state machine for confidence assessment and L2 callback review.
+    Value: !Ref ReviewWorkflow
+  ReviewNotificationTopicArn:
+    Description: SNS topic used to notify L2 reviewers.
+    Value: !Ref ReviewNotificationTopic

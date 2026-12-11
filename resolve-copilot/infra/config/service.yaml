@@ -4,6 +4,8 @@ parameters:
     Default: ${CF_OUT_UserPoolArn}
   CasesTableName:
     Default: ${CF_OUT_CasesTableName}
+  ReviewTasksTableName:
+    Default: ${CF_OUT_ReviewTasksTableName}
   PolicyBucketName:
     Default: ${CF_OUT_PolicyBucketName}
   PromptArn:
@@ -20,6 +22,9 @@ parameters:
   AllowedOrigin:
     Environment: ALLOWED_ORIGIN
     Required: true
+  ReviewNotificationEmail:
+    Environment: REVIEW_NOTIFICATION_EMAIL
+    Default: ''
   ApiStageName:
     Default: v1
   EnableFailureInjection:

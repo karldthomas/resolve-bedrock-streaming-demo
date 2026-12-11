@@ -76,6 +76,7 @@ function toSummary(item) {
     openedAt: supportCase.openedAt,
     customerName: supportCase.customer?.name ?? supportCase.customerName ?? '',
     orderNumber: supportCase.order?.number ?? supportCase.orderNumber ?? '',
+    review: supportCase.review,
   }
 }
 

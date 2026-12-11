@@ -2,5 +2,7 @@ version: 1
 parameters:
   CasesTableName:
     Default: resolve-copilot-cases
+  ReviewTasksTableName:
+    Default: resolve-copilot-review-tasks
   PolicyBucketPrefix:
     Default: resolve-copilot-policy

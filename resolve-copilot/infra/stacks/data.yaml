@@ -5,6 +5,9 @@ Parameters:
   CasesTableName:
     Type: String
     Default: resolve-copilot-cases
+  ReviewTasksTableName:
+    Type: String
+    Default: resolve-copilot-review-tasks
   PolicyBucketPrefix:
     Type: String
     Default: resolve-copilot-policy
@@ -46,6 +49,42 @@ Resources:
           KeySchema:
             - AttributeName: orderNumber
               KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+      Tags:
+        - Key: Application
+          Value: resolve-copilot
+        - Key: ManagedBy
+          Value: sam
+
+  ReviewTasksTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Ref ReviewTasksTableName
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: reviewId
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+        - AttributeName: requestedAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: reviewId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: StatusIndex
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: requestedAt
+              KeyType: RANGE
           Projection:
             ProjectionType: ALL
       Tags:
@@ -106,6 +145,12 @@ Outputs:
   CasesTableArn:
     Description: DynamoDB support case table ARN.
     Value: !GetAtt CasesTable.Arn
+  ReviewTasksTableName:
+    Description: DynamoDB table containing pending and completed L2 review tasks.
+    Value: !Ref ReviewTasksTable
+  ReviewTasksTableArn:
+    Description: DynamoDB L2 review task table ARN.
+    Value: !GetAtt ReviewTasksTable.Arn
   PolicyBucketName:
     Description: Account-regional policy document bucket name.
     Value: !Ref PolicyBucket

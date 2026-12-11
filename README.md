@@ -271,8 +271,8 @@ not wait for the complete model response before forwarding usable text.
 
 The client path is:
 
-| Layer        | File                                                                                             | Responsibility                                           |
-| ------------ | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| Layer        | File                                                                                               | Responsibility                                           |
+| ------------ | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
 | HTTP client  | [`lib/copilot/copilotApi.ts`](resolve-copilot/lib/copilot/copilotApi.ts)                           | Authenticated `POST` and response-status handling.       |
 | SSE parser   | [`lib/copilot/sse.ts`](resolve-copilot/lib/copilot/sse.ts)                                         | Turns byte chunks into discrete SSE messages.            |
 | Stream hook  | [`hooks/use-copilot-stream.ts`](resolve-copilot/hooks/use-copilot-stream.ts)                       | Appends typed token events to the three response fields. |
@@ -298,6 +298,65 @@ also has a bounded retry budget for retryable failures. This prevents duplicate
 customer-facing text and keeps throttling or service failures from producing an
 unbounded retry loop.
 
+## Human-in-the-loop
+
+Human-in-the-loop (HITL) means that the model can prepare a recommendation, but
+a person must review the recommendation before a customer-facing action is
+allowed. In this POC, the agent reviews the streamed draft, while an L2 reviewer
+handles recommendations that the confidence workflow marks as ambiguous or
+high risk.
+
+The demo uses `case-1850` to make this path deterministic. Its missing paid
+shipping-service fact causes `AssessConfidenceFn` to return
+`reviewRequired: true`, confidence `0.42`, and the reason codes
+`MISSING_ELIGIBILITY_FACT` and `POLICY_AMBIGUITY`. Other seeded cases normally
+pass the confidence check and go directly to the completed state.
+
+```mermaid
+flowchart TD
+    A["Agent generates a complete Copilot draft"] --> B["Review API starts the confidence workflow"]
+    B --> C["AssessConfidenceFn"]
+    C --> D{"Review required?"}
+    D -->|No| E["Workflow completes"]
+    D -->|Yes| F["Create a pending L2 review"]
+    F --> G["Case is escalated and customer action is locked"]
+    G --> H["L2 reviewer opens the review queue"]
+    H --> I{"L2 decision"}
+    I -->|Approve| J["Case reopens and customer action unlocks"]
+    I -->|Request changes| K["Case stays escalated and agent regenerates"]
+    L["Demo: case-1850<br/>confidence 0.42<br/>missing eligibility fact"] -.-> C
+```
+
+The task-token lifecycle is separate from the business decision:
+
+```mermaid
+flowchart LR
+    A["Step Functions waits<br/>with waitForTaskToken"] -->|private token| B["HumanReviewFn"]
+    B --> C["ReviewTasksTable<br/>stores task and token"]
+    C --> D["Review API returns<br/>token-free queue data"]
+    D --> E["L2 reviewer submits a decision"]
+    E --> F["ReviewApiFn reads the stored token"]
+    F -->|SendTaskSuccess with stored token| A
+    A --> G["State machine resumes"]
+```
+
+The task token is a private callback capability created by Step Functions for
+the `waitForTaskToken` task. `HumanReviewFn` receives it and stores it with the
+pending review record, but the browser receives only the review ID, status,
+confidence, reason codes, and draft. When the L2 reviewer submits a decision,
+`ReviewApiFn` uses the stored token with `SendTaskSuccess`, which releases the
+paused state-machine execution. The callback token is never sent to the
+browser.
+
+To run the demonstration, open `case-1850`, generate a complete Copilot draft,
+and then open the **L2 reviews** queue. The completed draft automatically calls
+`POST /cases/{caseId}/review`; there is no separate HITL trigger button. The
+L2 reviewer can approve the recommendation or request changes. Approval marks
+the case open and unlocks the customer action; a rejection keeps the case
+escalated and asks the agent to regenerate the draft. The browser reads the
+durable review state through the authenticated API and does not connect to SNS
+directly.
+
 ## Prerequisites
 
 - Node.js 22;
@@ -309,7 +368,7 @@ unbounded retry loop.
 
 The deployment is defined by the SAM manifest at
 [`resolve-copilot/infra/manifest.yaml`](resolve-copilot/infra/manifest.yaml) and is
-run by the repository-local orchestrator. It deploys these environment-neutral
+run by the deployment orchestrator in this repository. It deploys these environment-neutral
 stacks in dependency order:
 
 ```text
@@ -332,9 +391,7 @@ model and that an account-regional SAM artifact bucket already exists.
 > or override the same four variables in the environment. These are
 > placeholders and must be set for your account. `ALLOWED_ORIGIN` must be the
 > exact origin of the browser calling the API. Use the CloudFront HTTPS URL for
-> the deployed website. `http://localhost:3000` is only appropriate for local
-> development or a temporary first deployment before the CloudFront URL is
-> known.
+> the deployed website.
 
 ```bash
 cd resolve-copilot
@@ -346,10 +403,8 @@ export AWS_REGION=us-east-1
 ./deploy-all.sh --region "$AWS_REGION"
 ```
 
-If the CloudFront URL does not exist yet, edit `ALLOWED_ORIGIN` in
-`deploy-all.sh` to `http://localhost:3000` only for the first deployment.
-After the web stack reports its CloudFront URL, replace that value in
-`deploy-all.sh` and deploy the service stack again:
+If the CloudFront URL changes, replace `ALLOWED_ORIGIN` in `deploy-all.sh`
+with the final HTTPS origin and deploy the service stack again:
 
 ```bash
 ./deploy-all.sh --stack service --region "$AWS_REGION"
@@ -362,12 +417,6 @@ site bucket, invalidates CloudFront, and runs a smoke test. See the
 parameter and stack-contract reference.
 
 ## Test an interrupted stream
-
-For a local test, start the app with `NEXT_PUBLIC_DEMO_MODE=true`, enable mock
-streaming, set **Fail after N chunks** to `3`, and choose a retryable status
-such as `500` or `429`. The UI should show the first partial tokens, mark the
-response incomplete, and offer regeneration. It must not allow the partial
-customer reply to be used as a completed response.
 
 For an AWS test, the service configuration supports deterministic failure
 injection. Redeploy the service with values equivalent to:
@@ -400,18 +449,18 @@ failure injection disabled.
 
 ## Implementation map
 
-| Concern                             | Start here                                                                                                                                           |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Concern                             | Start here                                                                                                                                               |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | SAM stack graph and lifecycle hooks | [`infra/manifest.yaml`](resolve-copilot/infra/manifest.yaml), [`cloudformation/orchestrate.py`](resolve-copilot/cloudformation/orchestrate.py)           |
 | Cognito identity                    | [`infra/stacks/identity.yaml`](resolve-copilot/infra/stacks/identity.yaml), [`lib/auth/cognito-adapter.ts`](resolve-copilot/lib/auth/cognito-adapter.ts) |
 | Synthetic cases and policies        | [`infra/fixtures/cases.json`](resolve-copilot/infra/fixtures/cases.json), [`infra/fixtures/policies.json`](resolve-copilot/infra/fixtures/policies.json) |
 | Prompt and model selection          | [`infra/stacks/prompt.yaml`](resolve-copilot/infra/stacks/prompt.yaml), [`infra/config/prompt.yaml`](resolve-copilot/infra/config/prompt.yaml)           |
-| API Gateway response streaming      | [`infra/stacks/service.yaml`](resolve-copilot/infra/stacks/service.yaml)                                                                               |
-| Bedrock stream adapter              | [`infra/src/copilot-stream/index.mjs`](resolve-copilot/infra/src/copilot-stream/index.mjs)                                                             |
+| API Gateway response streaming      | [`infra/stacks/service.yaml`](resolve-copilot/infra/stacks/service.yaml)                                                                                 |
+| Bedrock stream adapter              | [`infra/src/copilot-stream/index.mjs`](resolve-copilot/infra/src/copilot-stream/index.mjs)                                                               |
 | Browser SSE parsing                 | [`lib/copilot/sse.ts`](resolve-copilot/lib/copilot/sse.ts), [`lib/copilot/copilotApi.ts`](resolve-copilot/lib/copilot/copilotApi.ts)                     |
 | Three-field response state          | [`hooks/use-copilot-stream.ts`](resolve-copilot/hooks/use-copilot-stream.ts), [`lib/copilot/response.ts`](resolve-copilot/lib/copilot/response.ts)       |
-| Response UI                         | [`components/workspace/copilot-panel.tsx`](resolve-copilot/components/workspace/copilot-panel.tsx)                                                     |
-| Static website hosting              | [`infra/stacks/web.yaml`](resolve-copilot/infra/stacks/web.yaml)                                                                                       |
+| Response UI                         | [`components/workspace/copilot-panel.tsx`](resolve-copilot/components/workspace/copilot-panel.tsx)                                                       |
+| Static website hosting              | [`infra/stacks/web.yaml`](resolve-copilot/infra/stacks/web.yaml)                                                                                         |
 
 ## Further reading
 

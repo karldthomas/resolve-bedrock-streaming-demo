@@ -13,6 +13,7 @@ def test_context_output_resolves_before_environment():
         {
             "CF_OUT_UserPoolArn": "arn:aws:cognito:example",
             "CF_OUT_CasesTableName": "resolve-copilot-cases",
+            "CF_OUT_ReviewTasksTableName": "resolve-copilot-review-tasks",
             "CF_OUT_PolicyBucketName": "resolve-copilot-policy-123456789012-us-east-1-an",
             "CF_OUT_PromptArn": "arn:aws:bedrock:us-east-1:123456789012:prompt/ABC1234567",
             "CF_OUT_AppConfigApplicationId": "abcd",

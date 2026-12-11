@@ -1,0 +1,11 @@
+{
+  "name": "resolve-copilot-human-review",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "3.1188.0",
+    "@aws-sdk/client-sns": "3.1188.0",
+    "@aws-sdk/util-dynamodb": "3.996.10"
+  }
+}
